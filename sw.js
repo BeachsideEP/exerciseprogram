@@ -1,4 +1,4 @@
-// Beachside EP — Service Worker v11 (adds drawn exercise illustrations to the offline cache)
+// Beachside EP — Service Worker v12 (adds drawn exercise illustrations to the offline cache)
 // Previously: v9 — offline-capable, staleness-safe
 // v8 deliberately did NOT cache index.html (stale-version fights). v9 adds
 // offline opening WITHOUT reintroducing staleness:
@@ -9,7 +9,7 @@
 //   - Static assets (manifest/icons) + Google Fonts: stale-while-revalidate.
 //   - Supabase / Cliniko / YouTube: NEVER intercepted. Saves and sync always
 //     hit the network directly (the app has its own retry + pending backup).
-const CACHE = "bep-v11";
+const CACHE = "bep-v12";
 
 const STATIC = [
   "./manifest.json",
