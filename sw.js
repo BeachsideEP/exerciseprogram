@@ -9,7 +9,7 @@
 //   - Static assets (manifest/icons) + Google Fonts: stale-while-revalidate.
 //   - Supabase / Cliniko / YouTube: NEVER intercepted. Saves and sync always
 //     hit the network directly (the app has its own retry + pending backup).
-const CACHE = "bep-v12";
+const CACHE = "bep-v13";
 
 const STATIC = [
   "./manifest.json",
