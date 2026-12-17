@@ -9,7 +9,7 @@
 //   - Static assets (manifest/icons) + Google Fonts: stale-while-revalidate.
 //   - Supabase / Cliniko / YouTube: NEVER intercepted. Saves and sync always
 //     hit the network directly (the app has its own retry + pending backup).
-const CACHE = "bep-v13";
+const CACHE = "bep-v15";
 
 const STATIC = [
   "./manifest.json",
@@ -269,6 +269,10 @@ self.addEventListener("fetch", function(e) {
   var url = req.url || "";
   if (url.indexOf("http") !== 0) return;
   if (bypassed(url)) return;
+  // Videos: let the phone fetch them directly. Phones (especially iPhones) ask
+  // for videos in pieces (Range requests); passing them through the service
+  // worker can break or delay playback.
+  if (req.headers.get("range") || /\.(mp4|webm|mov|m4v)(\?|$)/i.test(url)) return;
 
   if (req.mode === "navigate") {
     e.respondWith(navHandler(req));

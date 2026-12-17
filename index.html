@@ -954,6 +954,9 @@ html[data-cv-theme="light"] #cvPhoneWrap{background:#F4F7FA!important}
 .cv-loop-yt{display:block;margin:0 14px 14px;padding:10px;border-radius:8px;background:#CC0000;color:#fff;text-align:center;font-size:13px;font-weight:700;text-decoration:none}
 .cv-loop-btn{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:52px;height:52px;border-radius:50%;border:none;background:rgba(0,0,0,.62);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;line-height:0;transition:opacity .25s;-webkit-tap-highlight-color:transparent;box-shadow:0 2px 10px rgba(0,0,0,.35)}
 .cv-loop-btn svg{display:block}
+.cv-loop.loading::after{content:"";position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;border:3px solid rgba(255,255,255,.28);border-top-color:#fff;border-radius:50%;animation:cvLoopSpin .8s linear infinite;pointer-events:none}
+.cv-loop.loading .cv-loop-btn{opacity:0;pointer-events:none}
+@keyframes cvLoopSpin{to{transform:rotate(360deg)}}
 .cv-loop-btn .ic-pause{display:none}
 .cv-loop:not(.paused) .cv-loop-btn .ic-play{display:none}
 .cv-loop:not(.paused) .cv-loop-btn .ic-pause{display:block}
@@ -6776,8 +6779,22 @@ async function loadClientView(user) {
   // Show loading state in home tab only — never write to cvBody (workouts tab) here
   var homeEl = document.getElementById('cvHomeContent');
   if (homeEl) homeEl.innerHTML = '<div class="cv-empty"><div class="cv-empty-icon">&#9201;</div><p>Loading your program...</p></div>';
-  // Pull custom exercise library so photos show correctly
-  await pullLibraryFromCloud();
+  // Pull custom exercise library so photos show correctly. This is a big
+  // download (~8 MB), so do NOT make the client wait for it: the app already
+  // holds a saved copy, so show the program straight away and refresh the
+  // pictures once the new copy arrives (only if something actually changed).
+  var _libBefore = '';
+  try { _libBefore = JSON.stringify(customExercises || []).length + ':' + JSON.stringify(customPhotos || {}).length; } catch(eL) {}
+  pullLibraryFromCloud().then(function() {
+    try {
+      var _libAfter = JSON.stringify(customExercises || []).length + ':' + JSON.stringify(customPhotos || {}).length;
+      if (_libAfter === _libBefore || !cvData) return;
+      var typing = document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+      if (typing || document.getElementById('cvExDetailOverlay')) return; // never interrupt the client
+      renderCV();
+      if (cvActiveTab === 'home') renderCVHome();
+    } catch(eLr) {}
+  });
   try {
     // Refresh Supabase session using the shared lock-protected function
     try { await refreshAuthToken(); } catch(refreshErr) {}
@@ -7820,6 +7837,7 @@ async function cvSubmit() {
     cvLastSync = 0;
     cvState = {}; cvFeeling = ''; cvComment = ''; cvSafetyDone = false; cvRPE = 5;
     showCVCongrats(cvData.first, false, detectPBs(prog));
+    cvWkMode = 'list';
     cvSwitchTab('home');
   } else if (_authFailed) {
     // The refresh attempt above didn't fix it either - this needs a fresh
@@ -9846,10 +9864,26 @@ function cvSaveStateSoon() {
 }
 function cvCloseExDetail() {
   var ov = document.getElementById('cvExDetailOverlay');
-  if (ov) ov.remove();
+  if (ov) {
+    try { ov.querySelectorAll('video').forEach(function(v) { v.pause(); v.removeAttribute('src'); v.load(); }); } catch(eV) {}
+    ov.remove();
+  }
   _cvExDetailIdx = null;
   try { cvSavePos(); } catch(e) {}
+  // The How-to added one history step when it opened (see cvOpenExDetail).
+  // Take it back off so the phone's Back button stays in step.
+  try { if (history.state && history.state.bepEx) history.back(); } catch(eH) {}
 }
+// Phone Back button / Back swipe: close the How-to page instead of leaving the
+// app (on Android, Back from here used to drop the client out of the app).
+window.addEventListener('popstate', function() {
+  var ov = document.getElementById('cvExDetailOverlay');
+  if (!ov) return;
+  try { ov.querySelectorAll('video').forEach(function(v) { v.pause(); v.removeAttribute('src'); v.load(); }); } catch(eV) {}
+  ov.remove();
+  _cvExDetailIdx = null;
+  try { cvSavePos(); } catch(e) {}
+});
 function cvRestorePos() {
   var _bootPos = (window._bepBoot && window._bepBoot.pos) || null;
   window._bepBoot = {}; // use the snapshot once only (never on a later sign-in)
@@ -10681,12 +10715,12 @@ function cvToggleVideo(exIdx) {
 
 
 // ── LOOPING EXERCISE VIDEO (native HTML5, unbranded) ──
-function exLoopHTML(url, poster, yt) {
+function exLoopHTML(url, poster, yt, eager) {
   var q = function(x) { return String(x || '').replace(/"/g, '&quot;'); };
   // Tap-to-play, no autoplay, no looping. No browser controls: one small
   // play/pause button sits in the centre of the video (like the YouTube player).
   return '<div class="cv-loop paused"' + (yt ? ' data-yt="' + q(yt) + '"' : '') + '><video class="cv-loop-v" data-src="' + q(url) + '"' + (poster ? ' poster="' + q(poster) + '"' : '') +
-    ' muted playsinline webkit-playsinline preload="' + (poster ? 'none' : 'metadata') + '" disablepictureinpicture disableremoteplayback' +
+    ' muted playsinline webkit-playsinline preload="' + (eager ? 'auto' : (poster ? 'none' : 'metadata')) + '" disablepictureinpicture disableremoteplayback' +
     ' controlslist="nodownload noremoteplayback" oncontextmenu="return false"></video>' +
     '<button type="button" class="cv-loop-btn" aria-label="Play video">' +
     '<svg class="ic-play" viewBox="0 0 24 24" width="22" height="22"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>' +
@@ -10734,6 +10768,12 @@ function cvInitLoops(root) {
       toggle(ev);
     });
     ['play', 'playing', 'pause', 'ended'].forEach(function(n) { v.addEventListener(n, sync); });
+    // Show a spinner while the video is buffering so a slow connection never looks frozen
+    function setLoading(on) { wrap.classList.toggle('loading', !!on); }
+    v.addEventListener('waiting', function() { setLoading(true); });
+    v.addEventListener('stalled', function() { if (!v.paused) setLoading(true); });
+    ['playing', 'canplay', 'pause', 'ended', 'error'].forEach(function(n) { v.addEventListener(n, function() { setLoading(false); }); });
+    btn.addEventListener('click', function() { if (v.paused && v.readyState < 3) setLoading(true); });
     // Only one video plays at a time
     v.addEventListener('play', function() {
       Array.prototype.forEach.call(document.querySelectorAll('video.cv-loop-v'), function(o) { if (o !== v && !o.paused) o.pause(); });
@@ -11454,6 +11494,7 @@ async function cvSubmitCustomWorkout() {
   cvState = {};
   cvFeeling = '';
   showCVCongrats(cvData.first, true);
+  cvWkMode = 'list';
   cvSwitchTab('home');
 }
 
@@ -13342,7 +13383,7 @@ function cvOpenExDetail(exIdx) {
   var _libx = (typeof EX_BY_KEY !== 'undefined' && (EX_BY_KEY[normNameKey(ex.name)] || (ex.substitutedFor && EX_BY_KEY[normNameKey(ex.substitutedFor)]))) || null;
   var _howTo = (_libx && _libx.desc) || ex.desc || '';   // the library description (exercises.json) comes first
   var videoHTML = '';
-  if (_dm2.video) videoHTML = '<div class="cv-detail-vid">' + exLoopHTML(_dm2.video, _dm2.start, _dm2.yt) + '</div>';
+  if (_dm2.video) videoHTML = '<div class="cv-detail-vid">' + exLoopHTML(_dm2.video, _dm2.start, _dm2.yt, true) + '</div>';
   else if (_dm2.yt && ytVideoId(_dm2.yt)) videoHTML = '<div class="cv-detail-vid"><div class="cv-yt-panel" id="cvVid' + exIdx + '" data-url="' + _dm2.yt.replace(/"/g, '&quot;') + '"><button class="cv-yt-btn" onclick="cvToggleVideo(' + exIdx + ')"><svg width="16" height="16" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg>Watch Exercise Video</button></div></div>';
 
   var histHTML = '';
@@ -13395,6 +13436,7 @@ function cvOpenExDetail(exIdx) {
 
   document.body.appendChild(overlay);
   overlay.scrollTop = 0;
+  try { if (!(window.history.state && window.history.state.bepEx)) window.history.pushState({ bepEx: 1 }, ''); } catch(eHs) {}
   _cvExDetailIdx = exIdx;
   try { cvSavePos(); } catch (ePs) {}
   try { cvInitLoops(overlay); } catch (e) {}
